@@ -1,0 +1,474 @@
+// EduSphere Database Schema
+// Predictive Campus Management System
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// CORE ENTITIES
+// ============================================
+
+enum Role {
+  STUDENT
+  TEACHER
+  ADMIN
+}
+
+enum RequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum RequestType {
+  LEAVE
+  GRADE_CORRECTION
+  TIMETABLE_CHANGE
+  ENROLLMENT_CHANGE
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  LATE
+  EXCUSED
+}
+
+enum EnrollmentStatus {
+  ENROLLED
+  DROPPED
+  COMPLETED
+  WITHDRAWN
+}
+
+enum NotificationType {
+  INFO
+  WARNING
+  SUCCESS
+  ERROR
+  APPROVAL_REQUIRED
+  APPROVAL_RESULT
+  SCHEDULE_CHANGE
+  GRADE_UPDATE
+  ATTENDANCE_ALERT
+}
+
+model User {
+  id             String    @id @default(cuid())
+  email          String    @unique
+  password       String
+  firstName      String
+  lastName       String
+  role           Role
+  avatarUrl      String?
+  phone          String?
+  campusId       String?
+  isActive       Boolean   @default(true)
+  emailVerified  DateTime?
+  lastLoginAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  // Relations
+  student        Student?
+  teacher        Teacher?
+  
+  // Audit relations
+  auditLogs      AuditLog[]
+  
+  // Notifications
+  notifications  Notification[]
+  
+  // Requests (as requester)
+  requests       Request[]         @relation("RequestedBy")
+  // Requests (as approver)
+  approvedRequests Request[]       @relation("ApprovedBy")
+
+  @@index([email])
+  @@index([role])
+}
+
+model Campus {
+  id          String   @id @default(cuid())
+  name        String
+  code        String   @unique
+  address     String?
+  city        String?
+  country     String?
+  timezone    String   @default("UTC")
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  semesters   Semester[]
+  students    Student[]
+  teachers    Teacher[]
+  classes     Class[]
+  courses     Course[]
+
+  @@index([code])
+}
+
+model Semester {
+  id          String   @id @default(cuid())
+  name        String
+  code        String
+  startDate   DateTime
+  endDate     DateTime
+  isActive    Boolean  @default(false)
+  isCurrent   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  campusId    String
+  campus      Campus   @relation(fields: [campusId], references: [id])
+  
+  classes     Class[]
+  enrollments Enrollment[]
+  timetables  Timetable[]
+
+  @@unique([code, campusId])
+  @@index([code])
+  @@index([campusId])
+}
+
+model Student {
+  id              String   @id @default(cuid())
+  studentId       String   @unique  // e.g., "STU-2024-001"
+  enrollmentDate  DateTime @default(now())
+  graduationDate  DateTime?
+  major           String?
+  gpa             Float?
+  riskScore       Float?   @default(0)  // Predictive: drop risk score 0-100
+  riskFactors     Json?    // Predictive: explainable risk factors
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relations
+  userId          String   @unique
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  campusId        String
+  campus          Campus   @relation(fields: [campusId], references: [id])
+  
+  enrollments     Enrollment[]
+  attendanceRecords AttendanceRecord[]
+
+  @@index([studentId])
+  @@index([campusId])
+  @@index([riskScore])
+}
+
+model Teacher {
+  id              String   @id @default(cuid())
+  employeeId      String   @unique  // e.g., "TCH-2024-001"
+  department      String?
+  hireDate        DateTime @default(now())
+  specialization  String?
+  maxWorkload     Int      @default(20)  // Max hours per week
+  currentWorkload Int      @default(0)   // Current hours per week
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relations
+  userId          String   @unique
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  campusId        String
+  campus          Campus   @relation(fields: [campusId], references: [id])
+  
+  classes         Class[]
+  timetables      Timetable[]
+
+  @@index([employeeId])
+  @@index([campusId])
+}
+
+model Course {
+  id           String   @id @default(cuid())
+  code         String
+  name         String
+  description  String?
+  credits      Int      @default(3)
+  department   String?
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relations
+  campusId     String
+  campus       Campus   @relation(fields: [campusId], references: [id])
+  
+  classes      Class[]
+
+  @@unique([code, campusId])
+  @@index([code])
+  @@index([campusId])
+}
+
+model Class {
+  id           String   @id @default(cuid())
+  section      String   // e.g., "A", "B", "C"
+  room         String?
+  capacity     Int      @default(30)
+  schedule     String?  // Brief schedule description
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relations
+  courseId     String
+  course       Course   @relation(fields: [courseId], references: [id])
+  
+  semesterId   String
+  semester     Semester @relation(fields: [semesterId], references: [id])
+  
+  teacherId    String
+  teacher      Teacher  @relation(fields: [teacherId], references: [id])
+  
+  campusId     String
+  campus       Campus   @relation(fields: [campusId], references: [id])
+  
+  enrollments  Enrollment[]
+  attendanceRecords AttendanceRecord[]
+  grades       Grade[]
+  timetables   Timetable[]
+
+  @@unique([courseId, section, semesterId])
+  @@index([courseId])
+  @@index([semesterId])
+  @@index([teacherId])
+}
+
+model Enrollment {
+  id           String   @id @default(cuid())
+  status       EnrollmentStatus @default(ENROLLED)
+  enrolledAt   DateTime @default(now())
+  droppedAt    DateTime?
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relations
+  studentId    String
+  student      Student  @relation(fields: [studentId], references: [id])
+  
+  classId      String
+  class        Class    @relation(fields: [classId], references: [id])
+  
+  semesterId   String
+  semester     Semester @relation(fields: [semesterId], references: [id])
+  
+  grades       Grade[]
+
+  @@unique([studentId, classId, semesterId])
+  @@index([studentId])
+  @@index([classId])
+  @@index([semesterId])
+}
+
+// ============================================
+// ATTENDANCE & GRADING
+// ============================================
+
+model AttendanceRecord {
+  id           String           @id @default(cuid())
+  date         DateTime
+  status       AttendanceStatus
+  remarks      String?
+  markedAt     DateTime         @default(now())
+  markedById   String?          // Teacher who marked
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  // Relations
+  studentId    String
+  student      Student          @relation(fields: [studentId], references: [id])
+  
+  classId      String
+  class        Class            @relation(fields: [classId], references: [id])
+
+  @@unique([studentId, classId, date])
+  @@index([studentId])
+  @@index([classId])
+  @@index([date])
+  @@index([status])
+}
+
+model Grade {
+  id           String   @id @default(cuid())
+  type         String   // "midterm", "final", "assignment", "quiz", etc.
+  name         String   // "Midterm Exam", "Assignment 1", etc.
+  score        Float
+  maxScore     Float    @default(100)
+  weight       Float    @default(1)  // Weight for final grade calculation
+  remarks      String?
+  notes        String?
+  gradedAt     DateTime @default(now())
+  gradedById   String?  // Teacher who graded
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relations
+  enrollmentId String
+  enrollment   Enrollment @relation(fields: [enrollmentId], references: [id])
+  
+  classId      String
+  class        Class    @relation(fields: [classId], references: [id])
+
+  @@index([enrollmentId])
+  @@index([classId])
+  @@index([type])
+}
+
+// ============================================
+// TIMETABLE
+// ============================================
+
+model Timetable {
+  id           String   @id @default(cuid())
+  dayOfWeek    Int      // 0 = Sunday, 1 = Monday, etc.
+  startTime    String   // "09:00"
+  endTime      String   // "10:30"
+  room         String?
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relations
+  classId      String
+  class        Class    @relation(fields: [classId], references: [id])
+  
+  teacherId    String
+  teacher      Teacher  @relation(fields: [teacherId], references: [id])
+  
+  semesterId   String
+  semester     Semester @relation(fields: [semesterId], references: [id])
+
+  @@index([classId])
+  @@index([teacherId])
+  @@index([dayOfWeek])
+}
+
+// ============================================
+// APPROVAL WORKFLOWS
+// ============================================
+
+model Request {
+  id           String        @id @default(cuid())
+  type         RequestType
+  status       RequestStatus @default(PENDING)
+  title        String
+  description  String?
+  data         Json?         // Request-specific data
+  reason       String?       // Approval/rejection reason
+  submittedAt  DateTime      @default(now())
+  resolvedAt   DateTime?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  // Relations
+  requestedById String
+  requestedBy   User         @relation("RequestedBy", fields: [requestedById], references: [id])
+  
+  approvedById  String?
+  approvedBy    User?        @relation("ApprovedBy", fields: [approvedById], references: [id])
+
+  @@index([requestedById])
+  @@index([approvedById])
+  @@index([type])
+  @@index([status])
+}
+
+// ============================================
+// NOTIFICATIONS
+// ============================================
+
+model Notification {
+  id           String           @id @default(cuid())
+  type         NotificationType
+  title        String
+  message      String
+  link         String?          // Optional link to navigate to
+  data         Json?            // Optional metadata
+  isRead       Boolean          @default(false)
+  emailSent    Boolean          @default(false)
+  createdAt    DateTime         @default(now())
+
+  // Relations
+  userId       String
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([isRead])
+  @@index([createdAt])
+}
+
+// ============================================
+// AUDIT LOGS
+// ============================================
+
+model AuditLog {
+  id           String   @id @default(cuid())
+  action       String   // "CREATE", "UPDATE", "DELETE", "LOGIN", etc.
+  entityType   String   // "User", "Student", "Grade", etc.
+  entityId     String?
+  description  String?  // Human-readable description
+  oldData      Json?
+  newData      Json?
+  ipAddress    String?
+  userAgent    String?
+  reason       String?  // Why the change was made
+  createdAt    DateTime @default(now())
+
+  // Relations
+  userId       String
+  user         User     @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([entityType])
+  @@index([action])
+  @@index([createdAt])
+}
+
+// ============================================
+// ANALYTICS & PREDICTIONS
+// ============================================
+
+model AttendanceAnomaly {
+  id           String   @id @default(cuid())
+  studentId    String
+  classId      String?
+  anomalyType  String   // "sudden_drop", "pattern_change", "consecutive_absence"
+  severity     String   // "low", "medium", "high"
+  details      Json?    // Anomaly details and context
+  detectedAt   DateTime @default(now())
+  isResolved   Boolean  @default(false)
+  resolvedAt   DateTime?
+  resolvedBy   String?
+  resolution   String?
+
+  @@index([studentId])
+  @@index([anomalyType])
+  @@index([severity])
+  @@index([isResolved])
+}
+
+model SystemMetric {
+  id           String   @id @default(cuid())
+  metricType   String   // "active_users", "attendance_rate", "grade_average", etc.
+  value        Float
+  metadata     Json?
+  recordedAt   DateTime @default(now())
+
+  @@index([metricType])
+  @@index([recordedAt])
+}
